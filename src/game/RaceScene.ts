@@ -12,6 +12,9 @@ import type { Car, CarSpec, InputState, Track } from '../core/types';
 import { getWorldAssets } from '../render/assets';
 import type { EffectsState } from '../render/effects';
 import { WorldRenderer, type CarView } from '../render/worldRenderer';
+import { Hud, TIER_COLOURS } from './Hud';
+import { t } from './i18n';
+import { PauseMenu } from './PauseMenu';
 import { readDebugParams } from './debugParams';
 import { bindKeys, readKeys, type KeyMap } from './keyboard';
 
@@ -31,6 +34,11 @@ export class RaceScene extends Phaser.Scene {
   private elapsed = 0;
   private lastDt = 0;
   private nitroDebug = false;
+  private hud!: Hud;
+  private hudCam!: Phaser.Cameras.Scene2D.Camera;
+  private worldImage!: Phaser.GameObjects.Image;
+  private pauseMenu!: PauseMenu;
+  private paused = false;
 
   create(): void {
     const params = readDebugParams();
@@ -53,9 +61,23 @@ export class RaceScene extends Phaser.Scene {
     if (!texture) throw new Error('cannot create canvas texture');
     this.texture = texture;
     this.worldRenderer = new WorldRenderer(texture.getContext(), getWorldAssets(this.track.id));
-    this.add.image(0, 0, 'world').setOrigin(0, 0);
+    this.worldImage = this.add.image(0, 0, 'world').setOrigin(0, 0);
+    this.hud = new Hud(this, this.track);
+    this.hudCam = this.cameras.add(0, 0, VIEW_W, VIEW_H);
+    this.hudCam.ignore(this.worldImage);
+    this.cameras.main.ignore(this.hud.objects);
     this.keys = bindKeys(this);
     this.snapCamera();
+    this.pauseMenu = new PauseMenu(
+      this,
+      { title: t('pause.title'), items: [t('pause.resume'), t('pause.restart'), t('pause.quit')] },
+      (i) => this.pick(i),
+    );
+    const onBlur = (): void => {
+      if (this.race.state.phase === 'racing' && !this.paused) this.pauseGame();
+    };
+    this.game.events.on(Phaser.Core.Events.BLUR, onBlur);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.game.events.off(Phaser.Core.Events.BLUR, onBlur));
     if (import.meta.env.DEV || params.debug) {
       const hook = (window as unknown as { __neon?: Record<string, unknown> }).__neon ?? {};
       hook.scene = this;
@@ -69,14 +91,46 @@ export class RaceScene extends Phaser.Scene {
     this.lastDt = dt;
     const steps = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
     readKeys(this.keys, this.controls);
+    const just = Phaser.Input.Keyboard.JustDown;
+    if (just(this.keys.p) || just(this.keys.esc)) {
+      if (this.paused) this.resume();
+      else this.pauseGame();
+    }
+    if (this.pauseMenu.handle(this.keys) || this.paused) return;
     for (let i = 0; i < steps; i++) {
       if (this.nitroDebug) this.player.nitro.amount = this.spec.nitroCap;
       this.race.step(dt / steps, this.controls);
     }
     for (const e of this.race.drainEvents()) {
-      if (e.type === 'collision-car' || e.type === 'collision-scenery') {
-        this.cameras.main.shake(180, 0.012);
-        this.fx.flash = 1;
+      switch (e.type) {
+        case 'countdown':
+          this.hud.flash(String(e.value), '#fde047');
+          break;
+        case 'go':
+          this.hud.flash(t('msg.go'), '#4ade80');
+          break;
+        case 'collision-car':
+        case 'collision-scenery':
+          this.cameras.main.shake(180, 0.012);
+          this.fx.flash = 1;
+          break;
+        case 'best-lap':
+          this.hud.flash(t('msg.bestLap'), '#22d3ee');
+          break;
+        case 'final-lap':
+          this.hud.flash(t('msg.finalLap'), '#ff2a85');
+          break;
+        case 'drift-boost':
+          this.hud.flash(`${t('msg.driftBoost')} ×${e.value}`, TIER_COLOURS[e.value ?? 0]);
+          break;
+        case 'near-miss':
+          this.hud.flash(t('msg.nearMiss'), '#fde047');
+          break;
+        case 'finish':
+          this.hud.flash(t('msg.finish'), '#ffffff');
+          break;
+        default:
+          break;
       }
     }
     this.updateCamera(dt);
@@ -88,7 +142,25 @@ export class RaceScene extends Phaser.Scene {
     this.fx.driftTier = p.drift.tier;
     this.fx.driftDir = p.drift.dir;
     this.fx.flash = Math.max(0, this.fx.flash - dt * 4);
+    this.hud.update(this.race, this.spec, dt);
     this.draw();
+  }
+
+  private pauseGame(): void {
+    this.paused = true;
+    this.pauseMenu.show();
+    this.cameras.main.ignore(this.pauseMenu.objects);
+  }
+
+  private resume(): void {
+    this.paused = false;
+    this.pauseMenu.hide();
+  }
+
+  private pick(index: number): void {
+    if (index === 0) this.resume();
+    else if (index === 1 || !this.scene.get('MenuScene')) this.scene.restart();
+    else this.scene.start('MenuScene');
   }
 
   private get player(): Car {
