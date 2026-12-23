@@ -14,6 +14,18 @@ function flatTrack(count: number, curve = 0): Track {
 
 const cam: Camera = { x: 0, y: CAM_HEIGHT, z: 100, depth: 1.732 };
 
+/** Flat, up a 20% ramp to a crest at z = 100 m, down a 20% ramp, flat again. */
+function hillTrack(): Track {
+  const height = (z: number): number => (z <= 50 ? 0 : z <= 100 ? (z - 50) * 0.2 : z <= 150 ? (150 - z) * 0.2 : 0);
+  const segments: Segment[] = [];
+  for (let i = 0; i < 80; i++) {
+    const y1 = height(i * SEGMENT_LENGTH);
+    const y2 = height((i + 1) * SEGMENT_LENGTH);
+    segments.push({ index: i, curve: 0, shift: 0, y1, y2, slope: (y2 - y1) / SEGMENT_LENGTH, sprites: [], clip: 0 });
+  }
+  return { id: 'sunset', laps: 3, segments, length: 80 * SEGMENT_LENGTH, minimap: [] };
+}
+
 describe('projection', () => {
   it('focal length follows the vertical field of view', () => {
     expect(focalPx(1)).toBe(VIEW_H / 2);
@@ -53,6 +65,31 @@ describe('projection', () => {
     expect(p.visible).toBe(true);
     expect(projectOnRoad(track, cam, f, segs, 99, 0)).toBeNull();
     expect(projectOnRoad(track, cam, f, segs, 100 + 60 * SEGMENT_LENGTH + 2, 0)).toBeNull();
+  });
+  it('hides the road behind a crest and never clips below the crest line', () => {
+    const track = hillTrack();
+    const f = focalPx(cam.depth);
+    const nearCrest: Camera = { ...cam, z: 90, y: 11.2 }; // on the ramp, 10 m before the crest
+    const segs = projectSegments(track, nearCrest, f, []);
+    const crest = segs.find((s) => s.index === 19)!; // its far edge is the top of the hill
+    expect(crest.visible).toBe(true);
+    expect(crest.y2).toBeCloseTo(HORIZON_Y + ((11.2 - 10) * f) / 10, 6);
+    const beyond = segs.filter((s) => s.index > 19);
+    expect(beyond.some((s) => !s.visible)).toBe(true); // the downslope is hidden
+    expect(beyond.some((s) => s.visible)).toBe(true); // the far plain shows above the crest
+    for (const s of beyond) {
+      expect(s.clip).toBeLessThanOrEqual(crest.y2 + 1e-6);
+      expect(s.visible).toBe(s.y2 < s.y1 && s.y2 < s.clip);
+    }
+    expect(projectOnRoad(track, nearCrest, f, segs, 160, 0)!.visible).toBe(false);
+  });
+  it('returns null beyond the drawn distance, even on a track shorter than the draw distance', () => {
+    const track = flatTrack(40);
+    const f = focalPx(cam.depth);
+    const segs = projectSegments(track, cam, f, []);
+    expect(segs.length).toBe(40);
+    expect(projectOnRoad(track, cam, f, segs, 100 + 39 * SEGMENT_LENGTH, 0)).not.toBeNull();
+    expect(projectOnRoad(track, cam, f, segs, 100 + 41 * SEGMENT_LENGTH, 0)).toBeNull();
   });
   it('shifts the far road right for a right-hand curve', () => {
     const f = focalPx(cam.depth);

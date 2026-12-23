@@ -57,10 +57,11 @@ export function projectOnRoad(
   x: number,
 ): RoadPoint | null {
   const dz = z - cam.z;
-  if (dz <= NEAR || segs.length === 0) return null;
+  if (dz <= NEAR || segs.length === 0 || dz > segs.length * SEGMENT_LENGTH) return null;
   const n = track.segments.length;
   const pos = z / SEGMENT_LENGTH;
   const idx = wrap(Math.floor(pos), n);
+  // segs[0].index is the track index of the nearest segment, which is also its array position.
   const i = wrap(idx - segs[0].index, n);
   if (i >= segs.length) return null;
   const p = segs[i];
@@ -68,7 +69,8 @@ export function projectOnRoad(
   const t = pos - Math.floor(pos);
   const scale = f / dz;
   const y = HORIZON_Y - scale * (lerp(seg.y1, seg.y2, t) - cam.y);
-  return { x: VIEW_W / 2 + scale * (lerp(p.o1, p.o2, t) + x), y, scale, clip: p.clip, visible: y < p.clip };
+  // An object exactly on the clip line stands on the crest itself, so it counts as visible.
+  return { x: VIEW_W / 2 + scale * (lerp(p.o1, p.o2, t) + x), y, scale, clip: p.clip, visible: y <= p.clip };
 }
 
 /**
@@ -123,10 +125,10 @@ export function projectSegments(track: Track, cam: Camera, f: number, out: Proje
       clip: maxy,
       visible: false,
     };
-    // The nearest segment has nothing in front of it, so no crest can hide it;
-    // every later segment must clear the crest line left by its predecessor.
+    // The nearest segment has nothing in front of it, so no crest can hide it.
     p.visible = p.y2 < p.y1 && (i === 0 || p.y2 < maxy);
-    if (p.visible) maxy = p.y1;
+    // The crest line is the highest road point drawn so far: the far edge of a visible segment.
+    if (p.visible) maxy = p.y2;
     out[i] = p;
   }
   out.length = count;
