@@ -553,7 +553,7 @@ describe('projection', () => {
     expect(projectOnRoad(track, cam, f, segs, 99, 0)).toBeNull();
     expect(projectOnRoad(track, cam, f, segs, 100 + 60 * SEGMENT_LENGTH + 2, 0)).toBeNull();
   });
-  it('hides the road behind a crest and clips it at the crest line', () => {
+  it('hides the road behind a crest and never clips below the crest line', () => {
     const track = hillTrack();
     const f = focalPx(cam.depth);
     const nearCrest: Camera = { ...cam, z: 90, y: 11.2 }; // on the ramp, 10 m before the crest
@@ -562,11 +562,11 @@ describe('projection', () => {
     expect(crest.visible).toBe(true);
     expect(crest.y2).toBeCloseTo(HORIZON_Y + ((11.2 - 10) * f) / 10, 6);
     const beyond = segs.filter((s) => s.index > 19);
-    expect(beyond.some((s) => !s.visible)).toBe(true);
-    expect(beyond.some((s) => s.visible)).toBe(true);
+    expect(beyond.some((s) => !s.visible)).toBe(true); // the downslope is hidden
+    expect(beyond.some((s) => s.visible)).toBe(true); // the far plain shows above the crest
     for (const s of beyond) {
-      expect(s.clip).toBeCloseTo(crest.y2, 6);
-      expect(s.visible).toBe(s.y2 < crest.y2);
+      expect(s.clip).toBeLessThanOrEqual(crest.y2 + 1e-6);
+      expect(s.visible).toBe(s.y2 < s.y1 && s.y2 < s.clip);
     }
     expect(projectOnRoad(track, nearCrest, f, segs, 160, 0)!.visible).toBe(false);
   });
@@ -687,7 +687,8 @@ export function projectOnRoad(
   const t = pos - Math.floor(pos);
   const scale = f / dz;
   const y = HORIZON_Y - scale * (lerp(seg.y1, seg.y2, t) - cam.y);
-  return { x: VIEW_W / 2 + scale * (lerp(p.o1, p.o2, t) + x), y, scale, clip: p.clip, visible: y < p.clip };
+  // An object exactly on the clip line stands on the crest itself, so it counts as visible.
+  return { x: VIEW_W / 2 + scale * (lerp(p.o1, p.o2, t) + x), y, scale, clip: p.clip, visible: y <= p.clip };
 }
 
 /**
