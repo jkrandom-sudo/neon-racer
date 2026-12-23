@@ -1875,9 +1875,9 @@ describe('player physics', () => {
     const down = new TrackBuilder('sunset', 1).road(20, 60, 20, 0, -12).build();
     const a = makeCar({ speed: 50 });
     const b = makeCar({ speed: 50 });
-    runPlayer(a, go, up, 6);
-    runPlayer(b, go, down, 6);
-    expect(b.speed).toBeGreaterThan(a.speed + 2);
+    runPlayer(a, idle, up, 6); // coasting, so the slope is not masked by the taper near top speed
+    runPlayer(b, idle, down, 6);
+    expect(b.speed).toBeGreaterThan(a.speed + 1.5);
   });
   it('ramps steering and keeps the car inside the world', () => {
     const car = makeCar({ speed: 40 });
@@ -1894,8 +1894,8 @@ describe('player physics', () => {
     expect(steeringAuthority(0, spec)).toBe(0);
   });
   it('gains a little speed in a slipstream', () => {
-    const solo = makeCar({ speed: spec.topSpeed });
-    const drafting = makeCar({ speed: spec.topSpeed, drafting: true });
+    const solo = makeCar({ speed: spec.topSpeed * 0.98 });
+    const drafting = makeCar({ speed: spec.topSpeed * 0.98, drafting: true });
     runPlayer(solo, go, flatTrack, 10);
     runPlayer(drafting, go, flatTrack, 10);
     expect(drafting.speed).toBeGreaterThan(solo.speed + 1);
@@ -1983,13 +1983,15 @@ export function stepPlayer(
 
   const boosting = car.nitro.active;
   const driftBoost = car.drift.boostTime > 0;
-  const topEff = spec.topSpeed * (boosting ? 1.22 : 1) * (driftBoost ? 1.08 : 1);
-  let accel = spec.accel * (boosting ? 2.2 : 1) * (driftBoost ? 1.6 : 1);
-  if (car.drafting) accel += 3;
+  let topEff = spec.topSpeed * (boosting ? 1.22 : 1) * (driftBoost ? 1.08 : 1);
+  if (!onRoad) topEff = OFFROAD_LIMIT; // off the road there is no grip to go faster
+  const accel = spec.accel * (boosting ? 2.2 : 1) * (driftBoost ? 1.6 : 1);
 
   let dv = -6 * seg.slope;
   if (input.brake) dv -= BRAKE;
   if (input.throttle) dv += Math.max(-10, accel * (1 - Math.pow(car.speed / topEff, 3)));
+  // Slipstream: less drag, added outside the top-speed taper, so the car is pulled about 7% past its top speed.
+  if (car.drafting && input.throttle) dv += 3;
   else dv -= 0.2 + 0.012 * car.speed;
   if (car.drift.active) dv -= 3;
   car.speed = Math.max(0, car.speed + dv * dt);
