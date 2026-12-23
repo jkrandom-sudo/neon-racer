@@ -703,7 +703,8 @@ export function projectSegments(track: Track, cam: Camera, f: number, out: Proje
       clip: maxy,
       visible: false,
     };
-    p.visible = p.y2 < p.y1 && p.y2 < maxy;
+    // The nearest segment has nothing in front of it, so no crest can hide it.
+    p.visible = p.y2 < p.y1 && (i === 0 || p.y2 < maxy);
     if (p.visible) maxy = p.y1;
     out[i] = p;
   }
