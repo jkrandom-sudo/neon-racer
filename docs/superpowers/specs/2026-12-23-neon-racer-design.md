@@ -66,16 +66,17 @@ neon-racer/
     render/                     Canvas 2D 世界渲染，不依赖 Phaser
       worldRenderer.ts          每帧绘制的总入口
       backdrop.ts               天空、太阳、视差远景
-      sprites.ts                程序生成的赛车与景物图
+      scenery.ts                程序生成的景物贴图
+      carSprites.ts             程序生成的赛车贴图
       effects.ts                速度线、火花、氮气尾焰
       glow.ts                   霓虹描边工具
     game/                       Phaser 场景与界面
       BootScene.ts  MenuScene.ts  GarageScene.ts  TrackSelectScene.ts  RaceScene.ts  ResultScene.ts
-      Hud.ts  PauseMenu.ts  keyboard.ts  settings.ts  i18n.ts
+      Hud.ts  PauseMenu.ts  keyboard.ts  menuKit.ts  services.ts  settings.ts  storage.ts  format.ts  debugParams.ts  i18n.ts
     audio/
       dsp.ts                    采样级合成（纯函数）
       soundBank.ts              生成 AudioBuffer
-      audioManager.ts           Phaser 音频封装
+      audio.ts                  Phaser 音频封装
   tests/                        Vitest 单元测试
   e2e/                          Playwright 冒烟测试
 ```
@@ -194,7 +195,7 @@ interface ScenerySprite {
 ### 6.6 碰撞
 
 - **车与车**（玩家和 AI、AI 和 AI 都算）：两车纵向差小于 3.8 米且横向差小于 1.6 米时判定重叠。双方各向相反方向横移半个重叠量；后车速度取 `min(后车速度, 前车速度 − 0.5)`，前车速度加 0.5。玩家参与时发出事件。
-- **车与景物**（只算玩家）：玩家所在段和下一段的 `solid` 景物，横向差小于 `w/2 + 0.85` 且速度高于 5 m/s 时判定撞上。速度乘 0.25 并被限制在 8 m/s 以内，`x` 被推回碰撞前的位置，漂移充能清零，发出事件。
+- **车与景物**（只算玩家）：玩家所在段和下一段的 `solid` 景物，横向差小于 `w/2 + 0.85` 且速度高于 5 m/s 时判定撞上。速度乘 0.25 并被限制在 8 m/s 以内，`x` 被推回碰撞前所在的一侧（与景物不重叠的位置），漂移充能清零，发出事件。
 
 ### 6.7 AI 车手
 
@@ -227,8 +228,8 @@ interface ScenerySprite {
 
 ```ts
 interface TrackRecord {
-  bestLap: number | null;      // 毫秒
-  bestRace: number | null;     // 毫秒
+  bestLap: number | null;      // 秒
+  bestRace: number | null;     // 秒
   board: { time: number; difficulty: number; date: string }[];  // 前 5 名
 }
 ```
@@ -253,7 +254,7 @@ screenY = horizonY − scale × (y − cameraY)
 ```
 
 - 垂直视角 60°（`depth = 1.732`），氮气时 72°（`depth = 1.376`），平滑过渡。
-- 相机在玩家车后 5.3 米、高 2.0 米处。`cameraX` 以 8/s 逼近 `player.x × 0.9`；`cameraY` 以 6/s 逼近路面海拔加 2.0 米。这组数值让玩家车落在画面高度约 80% 处，宽度约占画面 16%。
+- 相机在玩家车后 9 米、高 3.2 米处。`cameraX` 以 8/s 逼近 `player.x × 0.9`；`cameraY` 以 6/s 逼近路面海拔加 3.2 米。这组数值让玩家车底部落在画面高度约 85% 处，车尾宽度约占画面 12%。
 
 弯道用经典累积：
 
@@ -277,7 +278,7 @@ x = 0; dx = −seg[base].shift × percent
 
 全部在加载阶段程序生成。
 
-- **赛车**：每辆车是一个低多边形 3D 模型（车身、座舱、尾翼、尾灯、车轮），渲染成 9 个偏航角（−28° 到 28°）的后视图。3 种车型各有一个招牌色给玩家，AI 用另外 5 种配色；8 种组合 × 9 帧，共 72 张，每张约 240×156 像素。漂移时按 `angle` 选帧；没漂移时按横向速度给一个小的偏角，让车身看起来在跟着走。只画玩家车前方或并排的对手，在玩家车后面的不画。
+- **赛车**：每辆车是一个低多边形 3D 模型（车身、座舱、尾翼、尾灯、车轮），渲染成 9 个偏航角（−28° 到 28°）的后视图。3 种车型各有一个招牌色给玩家，AI 用另外 5 种配色；8 种组合 × 9 帧，共 72 张，每张约 280×180 像素，按游戏相机的几何渲染，贴在玩家车的深度时是 1:1 像素。漂移时按 `angle` 选帧；没漂移时按横向速度给一个小的偏角，让车身看起来在跟着走。只画玩家车前方或并排的对手，在玩家车后面的不画。
 - **景物**：棕榈树、路灯、霓虹广告牌、楼、松树、冰柱、弯道指示牌、起点拱门。每种带霓虹描边。
 - **背景**：每套主题预渲染天空（含星星和天体）、远景、近景三张画布。
 
