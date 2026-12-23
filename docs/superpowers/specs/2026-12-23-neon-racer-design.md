@@ -265,7 +265,7 @@ x = 0; dx = −seg[base].shift × percent
 
 `shift = curve × SEGMENT_LENGTH²`，远端横向位移约等于 `s² / 2R`，和真实圆弧一致。
 
-坡顶裁剪用经典做法：从近到远投影时记录 `maxy`，每段记下 `clip = maxy`，然后 `maxy = min(maxy, 该段近端的 screenY)`。绘制由远到近，被裁剪的段和景物按 `clip` 截断。
+坡顶裁剪用经典做法：从近到远投影时记录 `maxy`，每段记下 `clip = maxy`；可见的段把 `maxy` 压到该段远端的 screenY，也就是到目前画出的路面最高点。绘制由远到近，被裁剪的段和景物按 `clip` 截断。
 
 ### 7.2 每帧绘制顺序
 

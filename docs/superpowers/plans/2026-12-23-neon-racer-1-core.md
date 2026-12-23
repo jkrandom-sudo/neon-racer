@@ -478,6 +478,7 @@ git commit -m "feat(core): add constants, shared types and math helpers"
   - `projectPoint(wx: number, wy: number, wz: number, cam: Camera, f: number): { x: number; y: number; scale: number } | null`
   - `interface RoadPoint { x: number; y: number; scale: number; clip: number; visible: boolean }`
   - `projectOnRoad(track: Track, cam: Camera, f: number, segs: ProjectedSegment[], z: number, x: number): RoadPoint | null`（站在路面 z、横向 x 处的物体的屏幕位置；在相机后面或超出绘制距离时返回 null）
+  - 裁剪规则：每段记 `clip = maxy`；可见的段把 `maxy` 压到该段远端的屏幕高度（目前画出的路面最高点）
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -499,6 +500,18 @@ function flatTrack(count: number, curve = 0): Track {
 }
 
 const cam: Camera = { x: 0, y: CAM_HEIGHT, z: 100, depth: 1.732 };
+
+/** Flat, up a 20% ramp to a crest at z = 100 m, down a 20% ramp, flat again. */
+function hillTrack(): Track {
+  const height = (z: number): number => (z <= 50 ? 0 : z <= 100 ? (z - 50) * 0.2 : z <= 150 ? (150 - z) * 0.2 : 0);
+  const segments: Segment[] = [];
+  for (let i = 0; i < 80; i++) {
+    const y1 = height(i * SEGMENT_LENGTH);
+    const y2 = height((i + 1) * SEGMENT_LENGTH);
+    segments.push({ index: i, curve: 0, shift: 0, y1, y2, slope: (y2 - y1) / SEGMENT_LENGTH, sprites: [], clip: 0 });
+  }
+  return { id: 'sunset', laps: 3, segments, length: 80 * SEGMENT_LENGTH, minimap: [] };
+}
 
 describe('projection', () => {
   it('focal length follows the vertical field of view', () => {
@@ -539,6 +552,31 @@ describe('projection', () => {
     expect(p.visible).toBe(true);
     expect(projectOnRoad(track, cam, f, segs, 99, 0)).toBeNull();
     expect(projectOnRoad(track, cam, f, segs, 100 + 60 * SEGMENT_LENGTH + 2, 0)).toBeNull();
+  });
+  it('hides the road behind a crest and clips it at the crest line', () => {
+    const track = hillTrack();
+    const f = focalPx(cam.depth);
+    const nearCrest: Camera = { ...cam, z: 90, y: 11.2 }; // on the ramp, 10 m before the crest
+    const segs = projectSegments(track, nearCrest, f, []);
+    const crest = segs.find((s) => s.index === 19)!; // its far edge is the top of the hill
+    expect(crest.visible).toBe(true);
+    expect(crest.y2).toBeCloseTo(HORIZON_Y + ((11.2 - 10) * f) / 10, 6);
+    const beyond = segs.filter((s) => s.index > 19);
+    expect(beyond.some((s) => !s.visible)).toBe(true);
+    expect(beyond.some((s) => s.visible)).toBe(true);
+    for (const s of beyond) {
+      expect(s.clip).toBeCloseTo(crest.y2, 6);
+      expect(s.visible).toBe(s.y2 < crest.y2);
+    }
+    expect(projectOnRoad(track, nearCrest, f, segs, 160, 0)!.visible).toBe(false);
+  });
+  it('returns null beyond the drawn distance, even on a track shorter than the draw distance', () => {
+    const track = flatTrack(40);
+    const f = focalPx(cam.depth);
+    const segs = projectSegments(track, cam, f, []);
+    expect(segs.length).toBe(40);
+    expect(projectOnRoad(track, cam, f, segs, 100 + 39 * SEGMENT_LENGTH, 0)).not.toBeNull();
+    expect(projectOnRoad(track, cam, f, segs, 100 + 41 * SEGMENT_LENGTH, 0)).toBeNull();
   });
   it('shifts the far road right for a right-hand curve', () => {
     const f = focalPx(cam.depth);
@@ -637,10 +675,11 @@ export function projectOnRoad(
   x: number,
 ): RoadPoint | null {
   const dz = z - cam.z;
-  if (dz <= NEAR || segs.length === 0) return null;
+  if (dz <= NEAR || segs.length === 0 || dz > segs.length * SEGMENT_LENGTH) return null;
   const n = track.segments.length;
   const pos = z / SEGMENT_LENGTH;
   const idx = wrap(Math.floor(pos), n);
+  // segs[0].index is the track index of the nearest segment, which is also its array position.
   const i = wrap(idx - segs[0].index, n);
   if (i >= segs.length) return null;
   const p = segs[i];
@@ -705,7 +744,8 @@ export function projectSegments(track: Track, cam: Camera, f: number, out: Proje
     };
     // The nearest segment has nothing in front of it, so no crest can hide it.
     p.visible = p.y2 < p.y1 && (i === 0 || p.y2 < maxy);
-    if (p.visible) maxy = p.y1;
+    // The crest line is the highest road point drawn so far: the far edge of a visible segment.
+    if (p.visible) maxy = p.y2;
     out[i] = p;
   }
   out.length = count;
