@@ -31,6 +31,10 @@ function drawCarRows(ctx: CanvasRenderingContext2D): void {
 
 /** Dev-only: shows one theme's backdrop and scenery sprites. Open with ?preview=1&track=N. */
 export class PreviewScene extends Phaser.Scene {
+  constructor() {
+    super('PreviewScene');
+  }
+
   private offset = 0;
   private texture: Phaser.Textures.CanvasTexture | null = null;
   private backdrop: Backdrop | null = null;

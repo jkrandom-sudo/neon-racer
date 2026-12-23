@@ -15,10 +15,19 @@ import { WorldRenderer, type CarView } from '../render/worldRenderer';
 import { Hud, TIER_COLOURS } from './Hud';
 import { t } from './i18n';
 import { PauseMenu } from './PauseMenu';
+import { services } from './services';
+import type { SubmitResult } from '../core/records';
+import type { ResultData } from './ResultScene';
+import { pauseAudio, playSfx, resumeAudio, setLoop, startMusic, stopLoops } from '../audio/audio';
+import { gearFor } from './format';
 import { readDebugParams } from './debugParams';
 import { bindKeys, readKeys, type KeyMap } from './keyboard';
 
 export class RaceScene extends Phaser.Scene {
+  constructor() {
+    super('RaceScene');
+  }
+
   private race!: Race;
   private track!: Track;
   private spec!: CarSpec;
@@ -39,17 +48,24 @@ export class RaceScene extends Phaser.Scene {
   private worldImage!: Phaser.GameObjects.Image;
   private pauseMenu!: PauseMenu;
   private paused = false;
+  private finishTimer = -1;
+  private trackIndex = 0;
+  private carIndex = 0;
+  private difficultyIndex = 0;
 
   create(): void {
     const params = readDebugParams();
-    const def = TRACKS[clamp(params.track ?? 0, 0, TRACKS.length - 1)];
+    this.trackIndex = clamp(params.track ?? services.selection.track, 0, TRACKS.length - 1);
+    this.carIndex = clamp(params.car ?? services.selection.car, 0, CARS.length - 1);
+    this.difficultyIndex = clamp(params.difficulty ?? services.selection.difficulty, 0, DIFFICULTIES.length - 1);
+    const def = TRACKS[this.trackIndex];
     this.track = buildTrack(def);
     if (params.laps !== null) this.track.laps = clamp(params.laps, 1, 9);
-    this.spec = CARS[clamp(params.car ?? 0, 0, CARS.length - 1)];
+    this.spec = CARS[this.carIndex];
     this.race = new Race({
       track: this.track,
       car: this.spec,
-      difficulty: DIFFICULTIES[clamp(params.difficulty ?? 1, 0, DIFFICULTIES.length - 1)],
+      difficulty: DIFFICULTIES[this.difficultyIndex],
       seed: 1,
       autopilot: params.autopilot,
     });
@@ -68,6 +84,8 @@ export class RaceScene extends Phaser.Scene {
     this.cameras.main.ignore(this.hud.objects);
     this.keys = bindKeys(this);
     this.snapCamera();
+    startMusic();
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => stopLoops());
     this.pauseMenu = new PauseMenu(
       this,
       { title: t('pause.title'), items: [t('pause.resume'), t('pause.restart'), t('pause.quit')] },
@@ -78,6 +96,10 @@ export class RaceScene extends Phaser.Scene {
     };
     this.game.events.on(Phaser.Core.Events.BLUR, onBlur);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.game.events.off(Phaser.Core.Events.BLUR, onBlur));
+    const bloom = params.bloom ?? services.settings.get().bloom;
+    if (bloom && this.game.renderer.type === Phaser.WEBGL) {
+      this.cameras.main.postFX.addBloom(0xffffff, 1, 1, 1, 1.1, 6);
+    }
     if (import.meta.env.DEV || params.debug) {
       const hook = (window as unknown as { __neon?: Record<string, unknown> }).__neon ?? {};
       hook.scene = this;
@@ -105,29 +127,43 @@ export class RaceScene extends Phaser.Scene {
       switch (e.type) {
         case 'countdown':
           this.hud.flash(String(e.value), '#fde047');
+          playSfx('beep');
           break;
         case 'go':
           this.hud.flash(t('msg.go'), '#4ade80');
+          playSfx('go');
           break;
         case 'collision-car':
         case 'collision-scenery':
           this.cameras.main.shake(180, 0.012);
           this.fx.flash = 1;
+          playSfx('hit');
           break;
         case 'best-lap':
           this.hud.flash(t('msg.bestLap'), '#22d3ee');
+          playSfx('lap');
           break;
         case 'final-lap':
           this.hud.flash(t('msg.finalLap'), '#ff2a85');
           break;
         case 'drift-boost':
           this.hud.flash(`${t('msg.driftBoost')} ×${e.value}`, TIER_COLOURS[e.value ?? 0]);
+          playSfx('boost');
           break;
         case 'near-miss':
           this.hud.flash(t('msg.nearMiss'), '#fde047');
+          playSfx('whoosh');
+          break;
+        case 'lap':
+          playSfx('lap');
+          break;
+        case 'nitro-start':
+          playSfx('boost', 0.5);
           break;
         case 'finish':
           this.hud.flash(t('msg.finish'), '#ffffff');
+          this.finishTimer = 2.5;
+          playSfx('finish');
           break;
         default:
           break;
@@ -144,17 +180,58 @@ export class RaceScene extends Phaser.Scene {
     this.fx.flash = Math.max(0, this.fx.flash - dt * 4);
     this.hud.update(this.race, this.spec, dt);
     this.draw();
+    const player = this.player;
+    const ratio = player.speed / this.spec.topSpeed;
+    const within = ratio * 5 - (gearFor(ratio) - 1); // 0..1 inside the current gear
+    setLoop('engine', 0.25 + 0.2 * Math.min(1, ratio * 2), 0.7 + 0.25 * (gearFor(ratio) - 1) + 0.5 * within);
+    const offRoad = Math.abs(player.x) > 3.6 && player.speed > 10;
+    setLoop('skid', player.drift.active ? 0.35 : offRoad ? 0.2 : 0);
+    setLoop('nitro', player.nitro.active ? 0.4 : 0);
+    if (this.finishTimer > 0) {
+      this.finishTimer -= delta / 1000;
+      if (this.finishTimer <= 0) this.showResults();
+    }
+  }
+
+  private showResults(): void {
+    const s = this.race.state;
+    const p = this.player;
+    const bestLap = Math.min(...p.lapTimes);
+    const record: SubmitResult = services.records.submit(
+      this.track.id,
+      p.finishTime,
+      bestLap,
+      this.difficultyIndex,
+      new Date().toISOString().slice(0, 10),
+    );
+    const data: ResultData = {
+      trackIndex: this.trackIndex,
+      carIndex: this.carIndex,
+      difficultyIndex: this.difficultyIndex,
+      position: this.race.position,
+      rows: s.standings.map((id) => ({
+        name: s.cars[id].name,
+        isPlayer: s.cars[id].isPlayer,
+        time: s.cars[id].finished ? s.cars[id].finishTime : null,
+      })),
+      lapTimes: p.lapTimes,
+      bestLap,
+      record,
+    };
+    this.scene.start('ResultScene', data);
   }
 
   private pauseGame(): void {
     this.paused = true;
     this.pauseMenu.show();
     this.cameras.main.ignore(this.pauseMenu.objects);
+    pauseAudio();
   }
 
   private resume(): void {
     this.paused = false;
     this.pauseMenu.hide();
+    resumeAudio();
   }
 
   private pick(index: number): void {
