@@ -6,7 +6,7 @@ import type { TrackRecord } from '../core/records';
 import { getWorldAssets } from '../render/assets';
 import { formatTime } from './format';
 import { t, type StringKey } from './i18n';
-import { bindKeys, type KeyMap } from './keyboard';
+import { bindKeys, KEY, onKeys, type KeyMap } from './keyboard';
 import { CJK_FONT, NUM_FONT, menuBackground, neonTitle } from './menuKit';
 import { services } from './services';
 
@@ -23,6 +23,7 @@ export class TrackSelectScene extends Phaser.Scene {
   private index = 0;
   private readonly cards: Phaser.GameObjects.Container[] = [];
   private frame!: Phaser.GameObjects.Graphics;
+  private disposeKeys!: () => void;
 
   create(): void {
     this.keys = bindKeys(this);
@@ -67,31 +68,33 @@ export class TrackSelectScene extends Phaser.Scene {
     this.frame = this.add.graphics();
     this.add.text(VIEW_W / 2, 680, t('track.hint'), { fontFamily: CJK_FONT, fontSize: '18px', color: '#94a3b8' }).setOrigin(0.5, 0.5);
     this.refresh();
+    this.disposeKeys = onKeys(this, (code) => {
+      const n = TRACKS.length;
+      let moved = false;
+      if (code === KEY.LEFT || code === KEY.A) {
+        this.index = (this.index + n - 1) % n;
+        moved = true;
+      }
+      if (code === KEY.RIGHT || code === KEY.D) {
+        this.index = (this.index + 1) % n;
+        moved = true;
+      }
+      if (moved) {
+        this.bg = menuBackground(this, TRACKS[this.index].id);
+        this.refresh();
+      }
+      if (code === KEY.ENTER || code === KEY.SPACE) {
+        services.selection.track = this.index;
+        this.scene.start('RaceScene');
+      } else if (code === KEY.ESC) {
+        this.scene.start('GarageScene');
+      }
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.disposeKeys());
   }
 
   update(_time: number, delta: number): void {
     this.bg(delta);
-    const just = Phaser.Input.Keyboard.JustDown;
-    const n = TRACKS.length;
-    let moved = false;
-    if (just(this.keys.left) || just(this.keys.a)) {
-      this.index = (this.index + n - 1) % n;
-      moved = true;
-    }
-    if (just(this.keys.right) || just(this.keys.d)) {
-      this.index = (this.index + 1) % n;
-      moved = true;
-    }
-    if (moved) {
-      this.bg = menuBackground(this, TRACKS[this.index].id);
-      this.refresh();
-    }
-    if (just(this.keys.enter) || just(this.keys.space)) {
-      services.selection.track = this.index;
-      this.scene.start('RaceScene');
-    } else if (just(this.keys.esc)) {
-      this.scene.start('GarageScene');
-    }
   }
 
   private refresh(): void {

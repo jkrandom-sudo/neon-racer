@@ -6,6 +6,7 @@ import { getWorldAssets } from '../render/assets';
 import { drawBackdrop } from '../render/backdrop';
 import { makeCanvas } from '../render/canvas';
 import type { KeyMap } from './keyboard';
+import { KEY, onKeys } from './keyboard';
 
 export const NUM_FONT = 'Orbitron, "PingFang SC", "Microsoft YaHei", sans-serif';
 export const CJK_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
@@ -78,6 +79,7 @@ export interface MenuItem {
 export class MenuList {
   private index = 0;
   private readonly texts: Phaser.GameObjects.Text[] = [];
+  private readonly dispose: () => void;
 
   constructor(
     scene: Phaser.Scene,
@@ -100,29 +102,30 @@ export class MenuList {
       this.texts.push(label);
     });
     this.refresh();
+    this.dispose = onKeys(scene, (code) => this.handleCode(code));
   }
 
-  handle(keys: KeyMap): void {
-    const just = Phaser.Input.Keyboard.JustDown;
+  private handleCode(code: number): void {
     const n = this.items.length;
     const before = this.index;
-    if (just(keys.up) || just(keys.w)) this.index = (this.index + n - 1) % n;
-    if (just(keys.down) || just(keys.s)) this.index = (this.index + 1) % n;
+    if (code === KEY.UP || code === KEY.W) this.index = (this.index + n - 1) % n;
+    if (code === KEY.DOWN || code === KEY.S) this.index = (this.index + 1) % n;
     this.refresh();
     if (this.index !== before) this.sounds?.move();
     const item = this.items[this.index];
-    if (just(keys.left) || just(keys.a)) item.adjust?.(-1);
-    if (just(keys.right) || just(keys.d)) item.adjust?.(1);
-    if (just(keys.enter) || just(keys.space)) {
+    if (code === KEY.LEFT || code === KEY.A) item.adjust?.(-1);
+    if (code === KEY.RIGHT || code === KEY.D) item.adjust?.(1);
+    if (code === KEY.ENTER || code === KEY.SPACE) {
       this.sounds?.select();
       item.action();
-    } else if (just(keys.esc)) {
+    } else if (code === KEY.ESC) {
       this.sounds?.back();
       this.onBack();
     }
   }
 
   destroy(): void {
+    this.dispose();
     for (const label of this.texts) label.destroy();
     this.texts.length = 0;
   }

@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { VIEW_H, VIEW_W } from '../config';
-import type { KeyMap } from './keyboard';
+import { KEY, onKeys } from './keyboard';
 
 const FONT = 'Orbitron, "PingFang SC", "Microsoft YaHei", sans-serif';
 
@@ -8,6 +8,7 @@ export class PauseMenu {
   readonly objects: Phaser.GameObjects.GameObject[] = [];
   private index = 0;
   private open = false;
+  private dispose?: () => void;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -36,24 +37,24 @@ export class PauseMenu {
       this.objects.push(item);
     });
     this.refresh();
+    this.dispose = onKeys(this.scene, (code) => this.handleCode(code));
   }
 
   hide(): void {
     this.open = false;
+    this.dispose?.();
+    this.dispose = undefined;
     for (const o of this.objects) o.destroy();
     this.objects.length = 0;
   }
 
-  /** Feed the keyboard while open. Returns true when the menu is open. */
-  handle(keys: KeyMap): boolean {
-    if (!this.open) return false;
+  private handleCode(code: number): void {
+    if (!this.open) return;
     const n = this.labels.items.length;
-    const just = Phaser.Input.Keyboard.JustDown;
-    if (just(keys.up) || just(keys.w)) this.index = (this.index + n - 1) % n;
-    if (just(keys.down) || just(keys.s)) this.index = (this.index + 1) % n;
+    if (code === KEY.UP || code === KEY.W) this.index = (this.index + n - 1) % n;
+    if (code === KEY.DOWN || code === KEY.S) this.index = (this.index + 1) % n;
     this.refresh();
-    if (just(keys.space) || just(keys.enter)) this.onPick(this.index);
-    return true;
+    if (code === KEY.SPACE || code === KEY.ENTER) this.onPick(this.index);
   }
 
   private refresh(): void {

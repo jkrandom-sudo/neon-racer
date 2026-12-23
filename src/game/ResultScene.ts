@@ -84,6 +84,5 @@ export class ResultScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     this.bg(delta);
-    this.list.handle(this.keys);
   }
 }

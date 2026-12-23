@@ -47,3 +47,21 @@ export function readKeys(keys: KeyMap, out: InputState): void {
   out.drift = keys.space.isDown;
   out.nitro = keys.shift.isDown || keys.n.isDown;
 }
+
+/**
+ * Event-driven key handling for menus. Polling `JustDown` misses quick taps when
+ * keydown and keyup land in the same frame; a keydown listener always fires.
+ * Returns a disposer that removes the listener.
+ */
+export function onKeys(scene: Phaser.Scene, handler: (code: number) => void): () => void {
+  const kb = scene.input.keyboard;
+  if (!kb) throw new Error('keyboard input is not available');
+  const listener = (event: KeyboardEvent): void => {
+    if (event.repeat) return;
+    handler(event.keyCode);
+  };
+  kb.on('keydown', listener);
+  return () => kb.off('keydown', listener);
+}
+
+export const KEY = Phaser.Input.Keyboard.KeyCodes;

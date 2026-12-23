@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { VIEW_H, VIEW_W } from '../config';
 import { TRACKS } from '../core/tracks';
 import { t } from './i18n';
-import { bindKeys, type KeyMap } from './keyboard';
+import { bindKeys, KEY, onKeys, type KeyMap } from './keyboard';
 import { CJK_FONT, MenuList, menuBackground, neonTitle, type MenuItem } from './menuKit';
 import { services } from './services';
 import { playSfx, refreshVolumes, startMusic } from '../audio/audio';
@@ -21,6 +21,7 @@ export class MenuScene extends Phaser.Scene {
   private mode: Mode = 'main';
   private extras: Phaser.GameObjects.GameObject[] = [];
   private restart = false;
+  private disposeKeys!: () => void;
 
   create(): void {
     this.mode = MenuScene.startMode;
@@ -29,6 +30,10 @@ export class MenuScene extends Phaser.Scene {
     this.keys = bindKeys(this);
     this.bg = menuBackground(this, TRACKS[services.selection.track].id);
     startMusic();
+    this.disposeKeys = onKeys(this, (code) => {
+      if (this.mode === 'howto' && (code === KEY.ENTER || code === KEY.SPACE || code === KEY.ESC)) this.show('main');
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.disposeKeys());
     this.show(this.mode);
   }
 
@@ -38,12 +43,6 @@ export class MenuScene extends Phaser.Scene {
       this.scene.restart();
       return;
     }
-    if (this.mode === 'howto') {
-      const just = Phaser.Input.Keyboard.JustDown;
-      if (just(this.keys.enter) || just(this.keys.space) || just(this.keys.esc)) this.show('main');
-      return;
-    }
-    this.list?.handle(this.keys);
   }
 
   private show(mode: Mode): void {

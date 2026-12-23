@@ -21,7 +21,7 @@ import type { ResultData } from './ResultScene';
 import { pauseAudio, playSfx, resumeAudio, setLoop, startMusic, stopLoops } from '../audio/audio';
 import { gearFor } from './format';
 import { readDebugParams } from './debugParams';
-import { bindKeys, readKeys, type KeyMap } from './keyboard';
+import { bindKeys, KEY, onKeys, readKeys, type KeyMap } from './keyboard';
 
 export class RaceScene extends Phaser.Scene {
   constructor() {
@@ -48,6 +48,7 @@ export class RaceScene extends Phaser.Scene {
   private worldImage!: Phaser.GameObjects.Image;
   private pauseMenu!: PauseMenu;
   private paused = false;
+  private disposePauseKeys!: () => void;
   private finishTimer = -1;
   private trackIndex = 0;
   private carIndex = 0;
@@ -91,6 +92,13 @@ export class RaceScene extends Phaser.Scene {
       { title: t('pause.title'), items: [t('pause.resume'), t('pause.restart'), t('pause.quit')] },
       (i) => this.pick(i),
     );
+    this.disposePauseKeys = onKeys(this, (code) => {
+      if (code === KEY.P || code === KEY.ESC) {
+        if (this.paused) this.resume();
+        else this.pauseGame();
+      }
+    });
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.disposePauseKeys());
     const onBlur = (): void => {
       if (this.race.state.phase === 'racing' && !this.paused) this.pauseGame();
     };
@@ -113,12 +121,7 @@ export class RaceScene extends Phaser.Scene {
     this.lastDt = dt;
     const steps = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
     readKeys(this.keys, this.controls);
-    const just = Phaser.Input.Keyboard.JustDown;
-    if (just(this.keys.p) || just(this.keys.esc)) {
-      if (this.paused) this.resume();
-      else this.pauseGame();
-    }
-    if (this.pauseMenu.handle(this.keys) || this.paused) return;
+    if (this.paused) return;
     for (let i = 0; i < steps; i++) {
       if (this.nitroDebug) this.player.nitro.amount = this.spec.nitroCap;
       this.race.step(dt / steps, this.controls);
