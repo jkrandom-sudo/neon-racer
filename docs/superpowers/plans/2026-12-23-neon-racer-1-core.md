@@ -1222,7 +1222,7 @@ export const TRACKS: TrackDef[] = [
         .hill(25, 12)
         .curve(30, -K(64))
         .rollers(8, 4, 2)
-        .hairpin(1)
+        .curve(18, K(64)) // the tightest bend the city allows (radius 64 m)
         .sCurve(18, -K(64))
         .hill(25, -12)
         .close();
