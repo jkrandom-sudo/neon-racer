@@ -888,8 +888,8 @@ Expected: FAIL，找不到模块 `../src/core/track`。
 
 ```ts
 import { ROAD_HALF_WIDTH, SEGMENT_LENGTH } from '../config';
-import { clamp, easeIn, easeInOut, easeOut, mulberry32, wrap } from './math';
-import type { ScenerySprite, Segment, ThemeId, SpriteKind, Track } from './types';
+import { easeIn, easeInOut, easeOut, mulberry32, wrap } from './math';
+import type { Segment, ThemeId, SpriteKind, Track } from './types';
 
 export type TrackDef = { id: ThemeId; laps: number; build: (b: TrackBuilder) => void };
 
@@ -898,6 +898,7 @@ const K = (radius: number): number => 1 / radius;
 export class TrackBuilder {
   private readonly segments: Segment[] = [];
   private elevation = 0;
+  private decorated = false;
 
   constructor(
     private readonly theme: ThemeId,
@@ -912,7 +913,8 @@ export class TrackBuilder {
     const yAt = (i: number): number => easeInOut(startY, endY, i / total);
     for (let i = 0; i < enter; i++) this.addSegment(easeIn(0, curve, i / enter), yAt(i), yAt(i + 1));
     for (let i = 0; i < hold; i++) this.addSegment(curve, yAt(enter + i), yAt(enter + i + 1));
-    for (let i = 0; i < leave; i++) this.addSegment(easeOut(curve, 0, i / leave), yAt(enter + hold + i), yAt(enter + hold + i + 1));
+    // The leave ramp runs to (i + 1) / leave, so the last leave segment is exactly straight and the ramp mirrors the enter ramp.
+    for (let i = 0; i < leave; i++) this.addSegment(easeOut(curve, 0, (i + 1) / leave), yAt(enter + hold + i), yAt(enter + hold + i + 1));
     this.elevation = endY;
     return this;
   }
@@ -949,7 +951,10 @@ export class TrackBuilder {
 
   build(laps = 3): Track {
     this.segments.forEach((seg, i) => (seg.index = i));
-    this.decorate();
+    if (!this.decorated) {
+      this.decorate();
+      this.decorated = true;
+    }
     const track: Track = {
       id: this.theme,
       laps,
@@ -1062,14 +1067,18 @@ export function curveAt(track: Track, z: number): number {
   return track.segments[segmentIndexAt(track, z)].curve;
 }
 
-/** Largest absolute curvature between z and z + distance. */
+/**
+ * Largest absolute curvature between z and z + distance.
+ * Only the segments that begin inside the window count: the segment the caller is in is not ahead
+ * of z, and a segment that starts past the far edge of the window is out of range.
+ */
 export function maxCurveAhead(track: Track, z: number, distance: number): number {
   const n = track.segments.length;
-  const start = Math.floor(z / SEGMENT_LENGTH);
-  const count = Math.max(1, Math.ceil(distance / SEGMENT_LENGTH));
+  const first = Math.floor(z / SEGMENT_LENGTH) + 1; // first segment that starts after z
+  const last = Math.ceil((z + distance) / SEGMENT_LENGTH) - 1; // last segment that starts before z + distance
   let max = 0;
-  for (let i = 0; i <= count; i++) {
-    const c = Math.abs(track.segments[wrap(start + i, n)].curve);
+  for (let j = first; j <= last; j++) {
+    const c = Math.abs(track.segments[wrap(j, n)].curve);
     if (c > max) max = c;
   }
   return max;
@@ -2036,7 +2045,7 @@ describe('AI driver', () => {
   it('slows to the cornering speed for a tight bend', () => {
     const track = new TrackBuilder('sunset', 1).straight(60).curve(60, 0.02).straight(60).build();
     const car = makeCar({ id: 1, isPlayer: false, speed: spec.topSpeed, z: 180 * 5 });
-    run(car, [car], track, 4);
+    run(car, [car], track, 6);
     expect(car.speed).toBeCloseTo(Math.sqrt(30 / 0.02), 0);
   });
   it('stays on the road through a long hairpin', () => {
