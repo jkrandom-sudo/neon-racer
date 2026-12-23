@@ -14,7 +14,11 @@ export function tierFor(charge: number): 0 | 1 | 2 | 3 {
   return 0;
 }
 
-/** Run the drift state machine for one sub-step. `onRoad` is |x| <= ROAD_HALF_WIDTH. */
+/**
+ * Run the drift state machine for one sub-step. `onRoad` is |x| <= ROAD_HALF_WIDTH.
+ * Steering is read from the smoothed `car.steer`, not `input.steer`: the caller must update
+ * `car.steer` before calling. Only the drift key is read from `input`.
+ */
 export function updateDrift(car: Car, input: InputState, spec: CarSpec, onRoad: boolean, dt: number, events: RaceEvent[]): void {
   const d = car.drift;
   if (d.boostTime > 0) d.boostTime = Math.max(0, d.boostTime - dt);

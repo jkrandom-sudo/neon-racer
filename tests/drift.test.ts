@@ -37,6 +37,23 @@ describe('drift', () => {
     run(off, hold, DT);
     expect(off.drift.active).toBe(false);
   });
+  it('reads the smoothed steering, not the raw input', () => {
+    const rawOnly = makeCar({ speed: spec.topSpeed * 0.8, steer: 0 });
+    expect(run(rawOnly, hold, DT)).toEqual([]); // input.steer is 1, car.steer is 0
+    const smoothed = makeCar({ speed: spec.topSpeed * 0.8, steer: 1 });
+    const events = run(smoothed, { ...idle, drift: true }, DT); // input.steer is 0, car.steer is 1
+    expect(smoothed.drift.active).toBe(true);
+    expect(events.map((e) => e.type)).toEqual(['drift-start']);
+  });
+  it('pays its tier when the car stalls mid-drift', () => {
+    const car = fast();
+    run(car, hold, 1.2);
+    expect(car.drift.tier).toBe(1);
+    car.speed = spec.topSpeed * 0.2;
+    const events = run(car, hold, DT);
+    expect(events).toEqual([{ type: 'drift-boost', carId: 0, value: 1 }]);
+    expect(car.drift.active).toBe(false);
+  });
   it('charges through three tiers while held on the road', () => {
     const car = fast();
     run(car, hold, 0.7);
