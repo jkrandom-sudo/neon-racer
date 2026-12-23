@@ -1,6 +1,6 @@
 import { ROAD_HALF_WIDTH, SEGMENT_LENGTH } from '../config';
-import { clamp, easeIn, easeInOut, easeOut, mulberry32, wrap } from './math';
-import type { ScenerySprite, Segment, ThemeId, SpriteKind, Track } from './types';
+import { easeIn, easeInOut, easeOut, mulberry32, wrap } from './math';
+import type { Segment, ThemeId, SpriteKind, Track } from './types';
 
 export type TrackDef = { id: ThemeId; laps: number; build: (b: TrackBuilder) => void };
 
@@ -9,6 +9,7 @@ const K = (radius: number): number => 1 / radius;
 export class TrackBuilder {
   private readonly segments: Segment[] = [];
   private elevation = 0;
+  private decorated = false;
 
   constructor(
     private readonly theme: ThemeId,
@@ -23,9 +24,7 @@ export class TrackBuilder {
     const yAt = (i: number): number => easeInOut(startY, endY, i / total);
     for (let i = 0; i < enter; i++) this.addSegment(easeIn(0, curve, i / enter), yAt(i), yAt(i + 1));
     for (let i = 0; i < hold; i++) this.addSegment(curve, yAt(enter + i), yAt(enter + i + 1));
-    // The leave ramp runs to (i + 1) / leave, so the last leave segment is exactly straight and
-    // the leave ramp mirrors the enter ramp; the brief's i / leave stops one step short and leaves
-    // a residue of curve / leave² on the final segment.
+    // The leave ramp runs to (i + 1) / leave, so the last leave segment is exactly straight and the ramp mirrors the enter ramp.
     for (let i = 0; i < leave; i++) this.addSegment(easeOut(curve, 0, (i + 1) / leave), yAt(enter + hold + i), yAt(enter + hold + i + 1));
     this.elevation = endY;
     return this;
@@ -63,7 +62,10 @@ export class TrackBuilder {
 
   build(laps = 3): Track {
     this.segments.forEach((seg, i) => (seg.index = i));
-    this.decorate();
+    if (!this.decorated) {
+      this.decorate();
+      this.decorated = true;
+    }
     const track: Track = {
       id: this.theme,
       laps,
