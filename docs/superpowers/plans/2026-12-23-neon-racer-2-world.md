@@ -55,7 +55,10 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(m.text());
+  if (m.type() !== 'error') return;
+  // The browser's automatic /favicon.ico request 404s; it is not an app error.
+  if ((m.location()?.url ?? '').endsWith('/favicon.ico')) return;
+  errors.push(m.text());
 });
 page.on('pageerror', (e) => errors.push(String(e)));
 await page.goto(url);
@@ -170,7 +173,9 @@ function ridge(kind: Theme['far']['kind'], fill: string, edge: string, height: n
   if (kind === 'skyline') {
     for (let i = 0; i < n; i++) {
       const top = height - heights[i];
+      ctx.fillStyle = fill;
       ctx.fillRect(i * step, top, step, heights[i]);
+      ctx.fillStyle = edge; // lit windows, otherwise they vanish into the silhouette
       for (let row = 0; row < Math.floor(heights[i] / 14); row++) {
         for (let col = 0; col < 3; col++) {
           if (rng() > 0.3) continue;
@@ -542,37 +547,67 @@ import { VIEW_H, VIEW_W } from '../config';
 import { THEMES } from '../core/themes';
 import { TRACKS } from '../core/tracks';
 import type { SpriteKind } from '../core/types';
-import { buildBackdrop, drawBackdrop } from '../render/backdrop';
-import { buildScenery } from '../render/scenery';
+import { buildBackdrop, drawBackdrop, type Backdrop } from '../render/backdrop';
+import { CAR_MODELS, CAR_SPRITE_H, CAR_SPRITE_W, PAINTS, getCarFrames } from '../render/carSprites';
+import { buildScenery, type SpriteImage } from '../render/scenery';
+
+/** Draws a row of scenery sprites, all resting on the same ground line. */
+function drawSceneryRow(ctx: CanvasRenderingContext2D, scenery: Record<SpriteKind, SpriteImage>): void {
+  const kinds = Object.keys(scenery) as SpriteKind[];
+  let x = 60;
+  for (const kind of kinds) {
+    const img = scenery[kind];
+    const h = Math.min(img.h * 14, 250);
+    const w = (img.canvas.width / img.canvas.height) * h;
+    ctx.drawImage(img.canvas, x, VIEW_H - h - 20, w, h);
+    x += w + 24;
+    if (x > VIEW_W - 60) break;
+  }
+}
+
+/** Every paint at yaw 0, then one car across all nine yaw frames, at half size. */
+function drawCarRows(ctx: CanvasRenderingContext2D): void {
+  const w = 140;
+  const h = (w * CAR_SPRITE_H) / CAR_SPRITE_W;
+  PAINTS.forEach((_paint, i) => ctx.drawImage(getCarFrames(i % CAR_MODELS.length, i)[4], 10 + i * 158, 250, w, h));
+  for (let i = 0; i < 9; i++) ctx.drawImage(getCarFrames(0, 0)[i], 10 + i * 140, 400, w, h);
+}
 
 /** Dev-only: shows one theme's backdrop and scenery sprites. Open with ?preview=1&track=N. */
 export class PreviewScene extends Phaser.Scene {
   private offset = 0;
+  private texture: Phaser.Textures.CanvasTexture | null = null;
+  private backdrop: Backdrop | null = null;
+  private scenery: Record<SpriteKind, SpriteImage> | null = null;
 
   create(): void {
     const params = new URLSearchParams(location.search);
-    const theme = THEMES[TRACKS[Number(params.get('track') ?? 0) % TRACKS.length].id];
-    const backdrop = buildBackdrop(theme);
-    const scenery = buildScenery(theme);
+    const raw = Number(params.get('track') ?? 0);
+    const index = Number.isFinite(raw) ? Math.abs(Math.trunc(raw)) % TRACKS.length : 0;
+    const theme = THEMES[TRACKS[index].id];
+    this.backdrop = buildBackdrop(theme);
+    this.scenery = buildScenery(theme);
+    if (this.textures.exists('preview')) this.textures.remove('preview');
     const texture = this.textures.createCanvas('preview', VIEW_W, VIEW_H);
     if (!texture) throw new Error('cannot create canvas texture');
+    this.texture = texture;
     this.add.image(0, 0, 'preview').setOrigin(0, 0);
-    const kinds = Object.keys(scenery) as SpriteKind[];
-    let x = 60;
-    for (const kind of kinds) {
-      const img = scenery[kind];
-      const h = Math.min(img.h * 14, 250);
-      const w = (img.canvas.width / img.canvas.height) * h;
-      texture.context.drawImage(img.canvas, x, VIEW_H - h - 20, w, h);
-      x += w + 24;
-      if (x > VIEW_W - 60) break;
-    }
-    texture.refresh();
+    this.render();
     this.events.on('update', (_time: number, delta: number) => {
       this.offset += delta * 0.12;
-      drawBackdrop(texture.context, backdrop, this.offset);
-      texture.refresh();
+      this.render();
     });
+  }
+
+  /** The backdrop is opaque, so everything on top of it has to be repainted every frame. */
+  private render(): void {
+    const texture = this.texture;
+    const backdrop = this.backdrop;
+    if (!texture || !backdrop) return;
+    drawBackdrop(texture.context, backdrop, this.offset);
+    if (this.scenery) drawSceneryRow(texture.context, this.scenery);
+    drawCarRows(texture.context);
+    texture.refresh();
   }
 }
 ```
@@ -639,7 +674,7 @@ git commit -m "feat(render): add neon glow helpers, themed backdrops and scenery
 **Interfaces:**
 - Consumes: `config.ts`（`CAM_BACK`、`CAM_HEIGHT`、`FOV_BASE`）、`core/projection.ts`（`focalPx`）、`render/canvas.ts`、`render/glow.ts`
 - Produces:
-  - `CAR_SPRITE_W = 280`、`CAR_SPRITE_H = 180`、`CAR_ANCHOR_X = 140`、`CAR_ANCHOR_Y = 104`（贴图里车辆地面中心的位置，绘制时以它为锚点）
+  - `CAR_SPRITE_W = 320`、`CAR_SPRITE_H = 180`、`CAR_ANCHOR_X = 160`、`CAR_ANCHOR_Y = 104`（贴图里车辆地面中心的位置，绘制时以它为锚点）
   - `CAR_NATIVE_SCALE`：贴图自身投影下玩家车位置的「像素/米」
   - `YAW_FRAMES = 9`、`YAW_MAX`（28°）、`yawIndex(yaw: number): number`（0 到 8）
   - `PAINTS: { fill: string; neon: string }[]`（8 种配色，0 到 2 是三辆玩家车的招牌色，3 到 7 是 AI 的）
@@ -656,7 +691,7 @@ import { focalPx } from '../core/projection';
 import { makeCanvas } from './canvas';
 import { glowFill } from './glow';
 
-export const CAR_SPRITE_W = 280;
+export const CAR_SPRITE_W = 320;
 export const CAR_SPRITE_H = 180;
 export const CAR_ANCHOR_X = CAR_SPRITE_W / 2;
 export const CAR_ANCHOR_Y = 104;
@@ -786,10 +821,15 @@ function renderFrame(faces: Face[], paint: Paint, yaw: number): HTMLCanvasElemen
     pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy)));
     ctx.closePath();
     if (face.mat === 'light') {
+      // Solid core first: the additive fill alone washes the red out to the body's colour.
+      ctx.fillStyle = '#ff3b6b';
+      ctx.fill();
       glowFill(ctx, '#ff3b6b', 1.2);
       continue;
     }
     if (face.mat === 'glow') {
+      ctx.fillStyle = paint.neon;
+      ctx.fill();
       glowFill(ctx, paint.neon, 0.9);
       continue;
     }

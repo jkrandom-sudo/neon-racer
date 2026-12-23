@@ -1,4 +1,4 @@
-import { AI_X_LIMIT } from '../config';
+import { AI_X_LIMIT, CAR_LENGTH } from '../config';
 import { clamp } from './math';
 import { maxCurveAhead, segmentIndexAt } from './track';
 import type { Car, Track } from './types';
@@ -48,11 +48,8 @@ export function stepAi(
     const pull = tuning.rubber * 0.08 * clamp((Math.abs(gap) - 40) / 150, 0, 1);
     factor *= 1 - Math.sign(gap) * pull;
   }
-  const vTarget = Math.min(tuning.topSpeed * factor, vCorner);
-  car.speed = car.speed < vTarget ? Math.min(vTarget, car.speed + 12 * dt) : Math.max(vTarget, car.speed - 30 * dt);
-
   const curve = track.segments[segmentIndexAt(track, car.z + ahead * 0.5)].curve;
-  let targetX = profile.lane * 0.4 + Math.sign(curve) * 1.8 * Math.min(1, Math.abs(curve) / 0.015);
+  let targetX = profile.lane + Math.sign(curve) * 1.8 * Math.min(1, Math.abs(curve) / 0.015);
 
   const look = 12 + 0.5 * car.speed;
   let blocker: Car | null = null;
@@ -63,14 +60,29 @@ export function stepAi(
       if (!blocker || dz < blocker.z - car.z) blocker = other;
     }
   }
+  let vLimit = Infinity;
   if (blocker) {
+    // A slot is free when no car ahead within the look distance and no car alongside is near it.
     const clear = (x: number): boolean =>
       Math.abs(x) <= AI_X_LIMIT &&
-      cars.every((c) => c === car || c === blocker || Math.abs(c.x - x) > 1.8 || Math.abs(c.z - car.z) > look);
+      cars.every(
+        (c) => c === car || c === blocker || c.z - car.z > look || c.z - car.z < -CAR_LENGTH || Math.abs(c.x - x) > 1.7,
+      );
     const options = [blocker.x - 2.4, blocker.x + 2.4].filter(clear);
-    if (options.length > 0) targetX = options.sort((a, b) => Math.abs(a - car.x) - Math.abs(b - car.x))[0];
+    if (options.length > 0) {
+      targetX = options.sort((x, y) => Math.abs(x - car.x) - Math.abs(y - car.x))[0];
+    } else if (blocker.z - car.z < 6 + 0.25 * car.speed) {
+      vLimit = blocker.speed + 1; // boxed in: follow until a slot opens
+    }
   }
+  const vTarget = Math.min(tuning.topSpeed * factor, vCorner, vLimit);
+  car.speed = car.speed < vTarget ? Math.min(vTarget, car.speed + 12 * dt) : Math.max(vTarget, car.speed - 30 * dt);
 
+  // Hold the line while alongside another car: never steer back into it mid-pass.
+  for (const other of cars) {
+    if (other === car || Math.abs(other.z - car.z) >= CAR_LENGTH + 2 || Math.abs(other.x - car.x) >= 2.2) continue;
+    targetX = other.x >= car.x ? Math.min(targetX, car.x) : Math.max(targetX, car.x);
+  }
   targetX = clamp(targetX, -AI_X_LIMIT, AI_X_LIMIT);
   const move = clamp(targetX - car.x, -profile.laneSpeed * dt, profile.laneSpeed * dt);
   car.vx = move / dt;

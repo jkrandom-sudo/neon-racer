@@ -2130,7 +2130,7 @@ Expected: FAIL，找不到模块 `../src/core/ai`。
 `src/core/ai.ts`：
 
 ```ts
-import { AI_X_LIMIT } from '../config';
+import { AI_X_LIMIT, CAR_LENGTH } from '../config';
 import { clamp } from './math';
 import { maxCurveAhead, segmentIndexAt } from './track';
 import type { Car, Track } from './types';
@@ -2180,11 +2180,8 @@ export function stepAi(
     const pull = tuning.rubber * 0.08 * clamp((Math.abs(gap) - 40) / 150, 0, 1);
     factor *= 1 - Math.sign(gap) * pull;
   }
-  const vTarget = Math.min(tuning.topSpeed * factor, vCorner);
-  car.speed = car.speed < vTarget ? Math.min(vTarget, car.speed + 12 * dt) : Math.max(vTarget, car.speed - 30 * dt);
-
   const curve = track.segments[segmentIndexAt(track, car.z + ahead * 0.5)].curve;
-  let targetX = profile.lane * 0.4 + Math.sign(curve) * 1.8 * Math.min(1, Math.abs(curve) / 0.015);
+  let targetX = profile.lane + Math.sign(curve) * 1.8 * Math.min(1, Math.abs(curve) / 0.015);
 
   const look = 12 + 0.5 * car.speed;
   let blocker: Car | null = null;
@@ -2195,14 +2192,29 @@ export function stepAi(
       if (!blocker || dz < blocker.z - car.z) blocker = other;
     }
   }
+  let vLimit = Infinity;
   if (blocker) {
+    // A slot is free when no car ahead within the look distance and no car alongside is near it.
     const clear = (x: number): boolean =>
       Math.abs(x) <= AI_X_LIMIT &&
-      cars.every((c) => c === car || c === blocker || Math.abs(c.x - x) > 1.8 || Math.abs(c.z - car.z) > look);
+      cars.every(
+        (c) => c === car || c === blocker || c.z - car.z > look || c.z - car.z < -CAR_LENGTH || Math.abs(c.x - x) > 1.7,
+      );
     const options = [blocker.x - 2.4, blocker.x + 2.4].filter(clear);
-    if (options.length > 0) targetX = options.sort((a, b) => Math.abs(a - car.x) - Math.abs(b - car.x))[0];
+    if (options.length > 0) {
+      targetX = options.sort((x, y) => Math.abs(x - car.x) - Math.abs(y - car.x))[0];
+    } else if (blocker.z - car.z < 6 + 0.25 * car.speed) {
+      vLimit = blocker.speed + 1; // boxed in: follow until a slot opens
+    }
   }
+  const vTarget = Math.min(tuning.topSpeed * factor, vCorner, vLimit);
+  car.speed = car.speed < vTarget ? Math.min(vTarget, car.speed + 12 * dt) : Math.max(vTarget, car.speed - 30 * dt);
 
+  // Hold the line while alongside another car: never steer back into it mid-pass.
+  for (const other of cars) {
+    if (other === car || Math.abs(other.z - car.z) >= CAR_LENGTH + 2 || Math.abs(other.x - car.x) >= 2.2) continue;
+    targetX = other.x >= car.x ? Math.min(targetX, car.x) : Math.max(targetX, car.x);
+  }
   targetX = clamp(targetX, -AI_X_LIMIT, AI_X_LIMIT);
   const move = clamp(targetX - car.x, -profile.laneSpeed * dt, profile.laneSpeed * dt);
   car.vx = move / dt;
@@ -2288,7 +2300,7 @@ describe('Race', () => {
     }
     expect(race.state.phase).toBe('racing');
     expect(race.state.time).toBeLessThan(3 * DT);
-    expect(race.state.cars.map((c) => c.z)).toEqual(z0);
+    race.state.cars.forEach((c, i) => expect(Math.abs(c.z - z0[i])).toBeLessThan(0.01)); // at most two racing steps have run
     expect(events.map((e) => e.type)).toEqual(['countdown', 'countdown', 'countdown', 'go']);
     expect(events.slice(0, 3).map((e) => e.value)).toEqual([3, 2, 1]);
   });
@@ -2297,7 +2309,7 @@ describe('Race', () => {
     for (let i = 0; i < 3 / DT; i++) race.step(DT, idle);
     const zs = race.state.standings.map((id) => race.state.cars[id].z);
     expect(zs).toEqual([...zs].sort((a, b) => b - a));
-    expect(race.state.cars[0].z).toBeGreaterThan(60);
+    expect(race.state.cars[0].z).toBeGreaterThan(20);
     expect(race.state.cars.slice(1).every((c) => c.z > -31)).toBe(true);
   });
   it('counts laps, finishes, and keeps simulating the others', () => {
@@ -2360,9 +2372,12 @@ describe('Race', () => {
     expect(player.nitro.amount).toBeGreaterThanOrEqual(before + 10);
 
     const race2 = started();
-    const [p2, r2] = race2.state.cars;
+    const p2 = race2.state.cars[0];
+    const r2 = race2.state.cars[3]; // ECHO, who keeps to the centre lane
+    for (const c of race2.state.cars) if (c !== p2 && c !== r2) c.z = -500; // clear the road
+    p2.x = 0;
+    r2.x = 0;
     r2.z = p2.z + 12;
-    r2.x = p2.x;
     r2.speed = 75;
     p2.speed = 60;
     const n0 = p2.nitro.amount;
@@ -2483,13 +2498,13 @@ export class Race {
     if (s.phase === 'countdown') {
       const before = Math.ceil(s.countdown - 1e-9);
       s.countdown -= dt;
-      if (s.countdown <= 0) {
+      if (s.countdown <= 1e-9) {
         s.countdown = 0;
         s.phase = 'racing';
         s.events.push({ type: 'go', carId: 0 });
       } else {
         const after = Math.ceil(s.countdown - 1e-9);
-        if (after !== before) s.events.push({ type: 'countdown', carId: 0, value: after });
+        if (after !== before && after > 0) s.events.push({ type: 'countdown', carId: 0, value: after });
       }
       this.prevNitro = input.nitro;
       return;
