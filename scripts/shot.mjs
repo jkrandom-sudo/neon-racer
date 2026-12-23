@@ -25,6 +25,7 @@ for (const step of keys.split(',').filter(Boolean)) {
   await page.waitForTimeout(Number(ms));
   await page.keyboard.up(key);
 }
+const fps = await page.evaluate(() => window.__neon?.scene?.game?.loop?.actualFps ?? null);
 await page.screenshot({ path: out });
-console.log(JSON.stringify({ out, errors }));
+console.log(JSON.stringify({ out, fps, errors }));
 await browser.close();

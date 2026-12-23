@@ -1252,7 +1252,7 @@ import { bindKeys, readKeys, type KeyMap } from './keyboard';
 export class RaceScene extends Phaser.Scene {
   private race!: Race;
   private track!: Track;
-  private renderer!: WorldRenderer;
+  private worldRenderer!: WorldRenderer;
   private texture!: Phaser.Textures.CanvasTexture;
   private keys!: KeyMap;
   private readonly cam: Camera = { x: 0, y: 0, z: 0, depth: 1 };
@@ -1277,7 +1277,7 @@ export class RaceScene extends Phaser.Scene {
     const texture = this.textures.createCanvas('world', VIEW_W, VIEW_H);
     if (!texture) throw new Error('cannot create canvas texture');
     this.texture = texture;
-    this.renderer = new WorldRenderer(texture.getContext(), getWorldAssets(this.track.id));
+    this.worldRenderer = new WorldRenderer(texture.getContext(), getWorldAssets(this.track.id));
     this.add.image(0, 0, 'world').setOrigin(0, 0);
     this.keys = bindKeys(this);
     this.snapCamera();
@@ -1330,7 +1330,7 @@ export class RaceScene extends Phaser.Scene {
       color: c.color,
       yaw: c.drift.angle + clamp(Math.atan2(c.vx, Math.max(c.speed, 10)) * 1.2, -0.2, 0.2),
     }));
-    this.renderer.render({
+    this.worldRenderer.render({
       track: this.track,
       theme: THEMES[this.track.id],
       backdrop: getWorldAssets(this.track.id).backdrop,
@@ -1623,7 +1623,7 @@ export class Effects {
     this.fx.flash = Math.max(0, this.fx.flash - dt * 4);
 ```
 
-8. 加字段 `private lastDt = 0;`，在 `update()` 开头（`const dt = ...` 之后）加 `this.lastDt = dt;`。`draw()` 里 `this.renderer.render({...})` 改成 `this.renderer.render({...}, this.fx, this.lastDt, this.elapsed)`。
+8. 加字段 `private lastDt = 0;`，在 `update()` 开头（`const dt = ...` 之后）加 `this.lastDt = dt;`。`draw()` 里 `this.worldRenderer.render({...})` 改成 `this.worldRenderer.render({...}, this.fx, this.lastDt, this.elapsed)`。
 
 - [ ] **Step 4: 截图检查三种特效**
 
