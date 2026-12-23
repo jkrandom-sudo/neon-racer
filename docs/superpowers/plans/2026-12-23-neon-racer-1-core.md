@@ -455,6 +455,7 @@ Expected: 退出码 0，7 个测试通过。
 - [ ] **Step 5: 提交**
 
 ```bash
+git rm -q tests/smoke.test.ts
 git add src/config.ts src/core/types.ts src/core/math.ts tests/math.test.ts
 git commit -m "feat(core): add constants, shared types and math helpers"
 ```
@@ -1319,7 +1320,7 @@ git commit -m "feat(core): add track, theme, car and difficulty data"
   - `NITRO_DRAIN = 28`、`NITRO_MIN_START = 10`
   - `addNitro(car: Car, spec: CarSpec, amount: number): void`
   - `updateNitro(car: Car, pressed: boolean, dt: number, events: RaceEvent[]): void`
-  - `tests/helpers.ts`：`spec`、`idle`、`flatTrack`、`DT`、`makeCar(overrides?)`
+  - `tests/helpers.ts`：`spec`、`idle`、`flatTrack`、`DT`、`makeCar(overrides?)`、`MemoryStorage`（内存版的 localStorage）
 
 - [ ] **Step 1: 写测试辅助和失败的测试**
 
@@ -1334,6 +1335,17 @@ export const spec: CarSpec = CARS[0];
 export const idle: InputState = { steer: 0, throttle: false, brake: false, drift: false, nitro: false };
 export const flatTrack: Track = new TrackBuilder('sunset', 1).straight(400).build();
 export const DT = 1 / 120;
+
+/** In-memory stand-in for localStorage. */
+export class MemoryStorage {
+  readonly data = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.data.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.data.set(key, value);
+  }
+}
 
 export function makeCar(overrides: Partial<Car> = {}): Car {
   return {
@@ -2587,16 +2599,7 @@ git commit -m "feat(core): add race with grid, laps, standings, collisions and e
 ```ts
 import { describe, expect, it } from 'vitest';
 import { Records, type Storage } from '../src/core/records';
-
-class MemoryStorage implements Storage {
-  readonly data = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.data.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.data.set(key, value);
-  }
-}
+import { MemoryStorage } from './helpers';
 
 const empty = { bestLap: null, bestRace: null, board: [] };
 

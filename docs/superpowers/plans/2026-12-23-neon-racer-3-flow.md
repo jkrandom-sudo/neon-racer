@@ -13,7 +13,7 @@
 - 依赖计划 1 的 `src/core/` 和计划 2 的 `src/render/`、`src/game/`。不改它们的接口，只扩展。
 - `src/core/` 和 `src/render/` 不得 import `phaser`。
 - 场景键名固定：`BootScene`、`MenuScene`、`GarageScene`、`TrackSelectScene`、`RaceScene`、`ResultScene`。
-- 所有界面文字走 `t(key)`，不写死中文或英文。
+- 界面文案走 `t(key)`。例外：品牌名 NEON RACER、LOADING、语言名（中文 / English）、单位 km/h、按键名、赛道拱门上的 START 美术字。
 - 每个任务结束时提交。提交信息用英文，结尾加 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。只提交，不推送。
 - 截图存到 `/tmp/neon-shots/`，不要提交进仓库。
 
@@ -45,16 +45,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Storage } from '../src/core/records';
 import { SettingsStore } from '../src/game/settings';
-
-class MemoryStorage implements Storage {
-  readonly data = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.data.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.data.set(key, value);
-  }
-}
+import { MemoryStorage } from './helpers';
 
 describe('SettingsStore', () => {
   it('uses defaults when nothing is stored', () => {
@@ -377,6 +368,7 @@ export function t(key: StringKey, params?: Record<string, string | number>): str
 'howto.drift': '空格 漂移：高速时按住并转向，松开获得加速' / 'SPACE drift: hold while steering at speed, release for a boost'
 'howto.nitro': 'Shift / N 氮气：漂移、尾流、擦身超车可充能' / 'SHIFT / N nitro: charged by drifting, slipstream and near misses'
 'howto.pause': 'P / Esc 暂停' / 'P / Esc pause'
+'howto.back': 'Enter / Esc 返回' / 'Enter / Esc back'
 'garage.title': '选择赛车' / 'CHOOSE YOUR CAR'
 'garage.balanced': '均衡型' / 'BALANCED'
 'garage.speed': '极速型' / 'TOP SPEED'
@@ -589,7 +581,7 @@ export class MenuScene extends Phaser.Scene {
           this.add.text(VIEW_W / 2, 290 + i * 56, t(key), { fontFamily: CJK_FONT, fontSize: '24px', color: '#e2e8f0' }).setOrigin(0.5, 0.5),
         );
       });
-      this.extras.push(this.add.text(VIEW_W / 2, 620, 'Enter / Esc', { fontFamily: CJK_FONT, fontSize: '18px', color: '#94a3b8' }).setOrigin(0.5, 0.5));
+      this.extras.push(this.add.text(VIEW_W / 2, 620, t('howto.back'), { fontFamily: CJK_FONT, fontSize: '18px', color: '#94a3b8' }).setOrigin(0.5, 0.5));
     }
   }
 
