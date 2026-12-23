@@ -1258,15 +1258,17 @@ function sample(wave: Wave, phase: number): number {
 /** Mix notes into a mono buffer with short attack and release envelopes. */
 export function renderNotes(notes: Note[], sampleRate: number, seconds: number): Float32Array {
   const out = new Float32Array(Math.floor(seconds * sampleRate));
+  const attackSamples = 0.004 * sampleRate;
+  const releaseSamples = 0.03 * sampleRate;
   for (const n of notes) {
     const start = Math.floor(n.t * sampleRate);
     const count = Math.min(out.length - start, Math.floor(n.dur * sampleRate));
     let phase = 0;
     for (let i = 0; i < count; i++) {
-      const t = i / sampleRate;
-      phase += n.freq / sampleRate;
-      const env = Math.min(1, t / 0.004) * Math.min(1, (n.dur - t) / 0.03);
+      // Sample i sits at time i / sampleRate, so the phase is stepped after writing it.
+      const env = Math.min(1, i / attackSamples) * Math.min(1, (count - 1 - i) / releaseSamples);
       out[start + i] += sample(n.wave, phase) * n.gain * Math.max(0, env);
+      phase += n.freq / sampleRate;
     }
   }
   return out;
@@ -1313,7 +1315,12 @@ export function normalize(buf: Float32Array, peak = 0.9): Float32Array {
 export function makeLoop(buf: Float32Array, fade: number): Float32Array {
   const n = buf.length - fade;
   const out = buf.slice(0, n);
-  for (let i = 0; i < fade; i++) out[i] = buf[i] * (i / fade) + buf[n + i] * (1 - i / fade);
+  // The first fade sample is the continuation of the tail, the last is the untouched head.
+  const span = Math.max(1, fade - 1);
+  for (let i = 0; i < fade; i++) {
+    const w = i / span;
+    out[i] = buf[i] * w + buf[n + i] * (1 - w);
+  }
   return out;
 }
 ```

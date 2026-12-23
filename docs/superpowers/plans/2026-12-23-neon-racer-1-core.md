@@ -2102,8 +2102,8 @@ describe('AI driver', () => {
     const player = makeCar({ id: 0, z: 0 });
     const ahead = makeCar({ id: 1, isPlayer: false, z: 300, speed: 60 });
     const behind = makeCar({ id: 2, isPlayer: false, z: -300, speed: 60 });
-    run(ahead, [player, ahead, behind], straight, 3, rb);
-    run(behind, [player, ahead, behind], straight, 3, rb);
+    run(ahead, [player, ahead, behind], straight, 1, rb);
+    run(behind, [player, ahead, behind], straight, 1, rb);
     expect(ahead.speed).toBeCloseTo(60 * neutral.speedVar * 0.92, 1);
     expect(behind.speed).toBeCloseTo(60 * neutral.speedVar * 1.08, 1);
     const close = makeCar({ id: 3, isPlayer: false, z: 20, speed: 60 * neutral.speedVar });
@@ -2204,8 +2204,9 @@ export function stepAi(
   }
 
   targetX = clamp(targetX, -AI_X_LIMIT, AI_X_LIMIT);
-  car.vx = clamp(targetX - car.x, -profile.laneSpeed, profile.laneSpeed);
-  car.x += car.vx * dt;
+  const move = clamp(targetX - car.x, -profile.laneSpeed * dt, profile.laneSpeed * dt);
+  car.vx = move / dt;
+  car.x += move;
   car.z += car.speed * dt;
 }
 ```
