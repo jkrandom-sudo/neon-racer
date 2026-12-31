@@ -114,8 +114,19 @@ const LIGHT = (() => {
   return [l[0] / len, l[1] / len, l[2] / len];
 })();
 
-function renderFrame(faces: Face[], paint: Paint, yaw: number): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(CAR_SPRITE_W, CAR_SPRITE_H);
+interface SpriteCanvas {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+}
+
+function renderFrame(faces: Face[], paint: Paint, yaw: number, target?: SpriteCanvas): HTMLCanvasElement {
+  const { canvas, ctx } = target ?? makeCanvas(CAR_SPRITE_W, CAR_SPRITE_H);
+  // Dynamic frames reuse one canvas. Reset every piece of state that can affect
+  // the next frame instead of relying on the previous glow pass to restore it.
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, CAR_SPRITE_W, CAR_SPRITE_H);
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
   const horizon = CAR_ANCHOR_Y - (CAM_HEIGHT * F) / CAM_BACK;
@@ -204,6 +215,38 @@ export function getCarFrames(model: number, paint: number): HTMLCanvasElement[] 
     cache.set(key, frames);
   }
   return frames;
+}
+
+interface DynamicFrame extends SpriteCanvas {
+  faces: Face[];
+  yaw: number;
+}
+
+const dynamicCache = new Map<string, DynamicFrame>();
+
+/**
+ * Render the exact yaw instead of swapping between nine visibly different poses.
+ * One scratch canvas per model/paint keeps the cache bounded; drawImage consumes
+ * it synchronously before another car can render into it. Exact cached poses
+ * still use the immutable static frames.
+ */
+export function getCarFrame(model: number, paint: number, yaw: number): HTMLCanvasElement {
+  const clamped = clamp(yaw, -YAW_MAX, YAW_MAX);
+  const framePosition = ((clamped / YAW_MAX + 1) * (YAW_FRAMES - 1)) / 2;
+  const nearest = Math.round(framePosition);
+  if (Math.abs(framePosition - nearest) < 1e-9) return getCarFrames(model, paint)[nearest];
+
+  const key = `${model}:${paint}`;
+  let frame = dynamicCache.get(key);
+  if (!frame) {
+    frame = { ...makeCanvas(CAR_SPRITE_W, CAR_SPRITE_H), faces: buildFaces(CAR_MODELS[model]), yaw: NaN };
+    dynamicCache.set(key, frame);
+  }
+  if (frame.yaw !== clamped) {
+    renderFrame(frame.faces, PAINTS[paint], clamped, frame);
+    frame.yaw = clamped;
+  }
+  return frame.canvas;
 }
 
 export function yawIndex(yaw: number): number {
