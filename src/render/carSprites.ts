@@ -128,7 +128,13 @@ function renderFrame(faces: Face[], paint: Paint, yaw: number): HTMLCanvasElemen
     });
     return { face, pts, depth: pts.reduce((sum, p) => sum + p.z, 0) / pts.length };
   });
-  projected.sort((a, b) => b.depth - a.depth);
+  projected.sort((a, b) => {
+    // Rear decals must stay on top of the rear panel at every yaw. Their
+    // off-centre average depth otherwise sorts one light behind that panel.
+    const aDecal = a.face.mat === 'light' || a.face.mat === 'glow';
+    const bDecal = b.face.mat === 'light' || b.face.mat === 'glow';
+    return aDecal === bDecal ? b.depth - a.depth : aDecal ? 1 : -1;
+  });
   for (const { face, pts } of projected) {
     ctx.beginPath();
     pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy)));
