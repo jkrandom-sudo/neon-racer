@@ -49,19 +49,18 @@ export function readKeys(keys: KeyMap, out: InputState): void {
 }
 
 /**
- * Event-driven key handling for menus. Polling `JustDown` misses quick taps when
- * keydown and keyup land in the same frame; a keydown listener always fires.
+ * Event-driven key handling for menus. Listen to DOM events directly: Phaser
+ * synchronously replays its pending key queue on each DOM event, which can
+ * dispatch the same keydown more than once before the queue is cleared.
  * Returns a disposer that removes the listener.
  */
 export function onKeys(scene: Phaser.Scene, handler: (code: number) => void): () => void {
-  const kb = scene.input.keyboard;
-  if (!kb) throw new Error('keyboard input is not available');
   const listener = (event: KeyboardEvent): void => {
-    if (event.repeat) return;
+    if (event.repeat || !scene.sys.isActive()) return;
     handler(event.keyCode);
   };
-  kb.on('keydown', listener);
-  return () => kb.off('keydown', listener);
+  window.addEventListener('keydown', listener);
+  return () => window.removeEventListener('keydown', listener);
 }
 
 export const KEY = Phaser.Input.Keyboard.KeyCodes;
