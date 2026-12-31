@@ -5,7 +5,7 @@ import type { Theme } from '../core/themes';
 import type { ScenerySprite, Track } from '../core/types';
 import type { WorldAssets } from './assets';
 import { drawBackdrop, type Backdrop } from './backdrop';
-import { CAR_ANCHOR_X, CAR_ANCHOR_Y, CAR_NATIVE_SCALE, CAR_SPRITE_H, CAR_SPRITE_W, yawIndex } from './carSprites';
+import { CAR_ANCHOR_X, CAR_ANCHOR_Y, CAR_NATIVE_SCALE, CAR_SPRITE_H, CAR_SPRITE_W } from './carSprites';
 import { Effects, type EffectsState } from './effects';
 import { glowStroke } from './glow';
 import type { SpriteImage } from './scenery';
@@ -164,7 +164,7 @@ export class WorldRenderer {
     const y = pt.y - CAR_ANCHOR_Y * k;
     const visible = Math.min(h, pt.clip - y);
     if (visible <= 0) return;
-    const img = this.assets.carFrames(car.model, car.color, yawIndex(car.yaw));
+    const img = this.assets.carFrame(car.model, car.color, car.yaw);
     this.ctx.drawImage(img, 0, 0, CAR_SPRITE_W, (visible / h) * CAR_SPRITE_H, x, y, w, visible);
   }
 }

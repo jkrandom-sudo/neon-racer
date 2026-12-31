@@ -124,3 +124,126 @@ test('rear lights stay visible in every steering frame for every car', async ({ 
     }
   }
 });
+
+test('rear lights move continuously during real acceleration and steering', async ({ page }) => {
+  await page.goto('/?debug=1&mute=1&track=0&car=0&bloom=0');
+  await waitForScene(page, 'RaceScene');
+  await expect.poll(() => page.evaluate(() => window.__neon.race.state.phase)).toBe('racing');
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__neon.race.state.cars[0].speed)).toBeGreaterThan(35);
+  await page.evaluate(() => {
+    const scene = window.__neon.scene;
+    const assets = scene.worldRenderer.assets;
+    const samples: { yaw: number; count: number; cx: number; cy: number }[] = [];
+    const sample = (): void => {
+      const car = window.__neon.race.state.cars[0];
+      const yaw = car.drift.angle + Math.max(-0.2, Math.min(0.2, Math.atan2(car.vx, Math.max(car.speed, 10)) * 1.2));
+      // The fallback lets this regression run against the pre-fix implementation.
+      const canvas = assets.carFrame
+        ? assets.carFrame(car.model, car.color, yaw)
+        : assets.carFrames(car.model, car.color, Math.round(Math.max(-1, Math.min(1, yaw / (28 * Math.PI / 180))) * 4) + 4);
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let count = 0;
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 255 && data[i + 1] >= 75 && data[i + 1] <= 110 && data[i + 2] >= 145 && data[i + 2] <= 190) {
+          count++;
+          sx += (i / 4) % canvas.width;
+          sy += Math.floor(i / 4 / canvas.width);
+        }
+      }
+      samples.push({ yaw, count, cx: count ? sx / count : 0, cy: count ? sy / count : 0 });
+    };
+    window.__neon.game.events.on('postrender', sample);
+    window.__neon.tailDynamicSamples = samples;
+    window.__neon.stopTailDynamicSamples = () => window.__neon.game.events.off('postrender', sample);
+  });
+  for (const [key, ms] of [['ArrowLeft', 900], [null, 250], ['ArrowRight', 1300], [null, 250], ['ArrowLeft', 700]] as const) {
+    if (key) await page.keyboard.down(key);
+    await page.waitForTimeout(ms);
+    if (key) await page.keyboard.up(key);
+  }
+  await page.keyboard.up('ArrowUp');
+  const samples = await page.evaluate(() => {
+    window.__neon.stopTailDynamicSamples();
+    return window.__neon.tailDynamicSamples;
+  });
+  expect(samples.length).toBeGreaterThan(60);
+  expect(Math.min(...samples.map((s: { yaw: number }) => s.yaw))).toBeLessThan(-0.06);
+  expect(Math.max(...samples.map((s: { yaw: number }) => s.yaw))).toBeGreaterThan(0.06);
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    expect(a.count, `frame ${i - 1} has both light cores`).toBeGreaterThan(100);
+    expect(b.count, `frame ${i} has both light cores`).toBeGreaterThan(100);
+    const jump = Math.hypot(b.cx - a.cx, b.cy - a.cy);
+    // At 69 px/m the rear moves by at most about 145 px/rad. Allow 3 px for
+    // rasterised light edges, but not a 7-degree sprite swap at a boundary.
+    expect(jump, `light centroid jump at frame ${i}, yaw ${a.yaw} -> ${b.yaw}`).toBeLessThan(3 + Math.abs(b.yaw - a.yaw) * 220);
+    const areaRatio = b.count / a.count;
+    expect(areaRatio, `light core area ratio at frame ${i}`).toBeGreaterThan(0.65);
+    expect(areaRatio, `light core area ratio at frame ${i}`).toBeLessThan(1.55);
+  }
+});
+
+test('rear lights do not pop at yaw frame boundaries in the RaceScene render path', async ({ page }) => {
+  await page.goto('/?debug=1&mute=1&track=0&car=0&bloom=0');
+  await waitForScene(page, 'RaceScene');
+  const result = await page.evaluate(() => {
+    const scene = window.__neon.scene;
+    scene.paused = true;
+    const car = window.__neon.race.state.cars[0];
+    car.vx = 0;
+    car.speed = 0;
+    scene.fx.speed = 0;
+    scene.fx.nitro = false;
+    scene.fx.drifting = false;
+    scene.fx.flash = 0;
+    const samples: { yaw: number; count: number; cx: number; cy: number }[] = [];
+    const maxYaw = 28 * Math.PI / 180;
+    // Reverse the sweep too: hysteresis or one-way state bugs must not pass.
+    const yaws = Array.from({ length: 489 }, (_, i) => -maxYaw + i * (2 * maxYaw / 488));
+    yaws.push(...yaws.slice(0, -1).reverse());
+    for (const yaw of yaws) {
+      car.drift.angle = yaw;
+      scene.draw();
+      const source = scene.texture.getSourceImage();
+      const { data } = source.getContext('2d').getImageData(500, 500, 340, 120);
+      let count = 0;
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 255 && data[i + 1] >= 75 && data[i + 1] <= 110 && data[i + 2] >= 145 && data[i + 2] <= 190) {
+          count++;
+          sx += 500 + (i / 4) % 340;
+          sy += 500 + Math.floor(i / 4 / 340);
+        }
+      }
+      samples.push({ yaw, count, cx: count ? sx / count : 0, cy: count ? sy / count : 0 });
+    }
+    let maxJump = 0;
+    let maxJumpYaw = 0;
+    let minAreaRatio = Infinity;
+    let maxAreaRatio = 0;
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      const jump = Math.hypot(b.cx - a.cx, b.cy - a.cy);
+      if (jump > maxJump) {
+        maxJump = jump;
+        maxJumpYaw = b.yaw;
+      }
+      minAreaRatio = Math.min(minAreaRatio, b.count / a.count);
+      maxAreaRatio = Math.max(maxAreaRatio, b.count / a.count);
+    }
+    return { frames: samples.length, minCount: Math.min(...samples.map((s) => s.count)), maxJump, maxJumpYaw, minAreaRatio, maxAreaRatio };
+  });
+  expect(result.frames).toBe(977);
+  expect(result.minCount).toBeGreaterThan(100);
+  // A 0.002-rad step moves the rear by about 0.3 px. Canvas antialiasing can
+  // redistribute thresholded edge pixels; a multi-pixel pose swap cannot pass.
+  expect(result.maxJump, `maximum centroid jump near yaw ${result.maxJumpYaw}`).toBeLessThan(3);
+  expect(result.minAreaRatio).toBeGreaterThan(0.85);
+  expect(result.maxAreaRatio).toBeLessThan(1.18);
+});
