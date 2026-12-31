@@ -94,3 +94,33 @@ test('boots when local storage is blocked', async ({ page }) => {
   await waitForScene(page, 'GarageScene');
   expect(errors).toEqual([]);
 });
+
+test('rear lights stay visible in every steering frame for every car', async ({ page }) => {
+  await page.goto('/?debug=1&mute=1&track=0');
+  await waitForScene(page, 'RaceScene');
+  const rows = await page.evaluate(() => {
+    const assets = window.__neon.scene.worldRenderer.assets;
+    return [0, 1, 2].map((model) => {
+      const counts = Array.from({ length: 9 }, (_, yaw) => {
+        const canvas = assets.carFrames(model, model, yaw) as HTMLCanvasElement;
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          // The solid red light core after its additive glow pass. This excludes
+          // all three player paint colours and their pale neon outlines.
+          if (data[i] === 255 && data[i + 1] >= 75 && data[i + 1] <= 110 && data[i + 2] >= 145 && data[i + 2] <= 190) count++;
+        }
+        return count;
+      });
+      return { model, counts };
+    });
+  });
+  for (const { model, counts } of rows) {
+    const straight = counts[4];
+    for (let yaw = 0; yaw < counts.length; yaw++) {
+      // Perspective may shrink the lights while steering, but must not hide one
+      // of the pair (which roughly halves the lit area in the broken frames).
+      expect(counts[yaw], `model ${model}, steering frame ${yaw}`).toBeGreaterThan(straight * 0.7);
+    }
+  }
+});
