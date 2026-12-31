@@ -247,3 +247,77 @@ test('rear lights do not pop at yaw frame boundaries in the RaceScene render pat
   expect(result.minAreaRatio).toBeGreaterThan(0.85);
   expect(result.maxAreaRatio).toBeLessThan(1.18);
 });
+
+test('player rear lights stay visible in the world canvas while driving and steering', async ({ page }) => {
+  await page.goto('/?debug=1&mute=1&track=0&bloom=0');
+  await waitForScene(page, 'RaceScene');
+  await expect.poll(() => page.evaluate(() => window.__neon.race.state.phase), { timeout: 10_000 }).toBe('racing');
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__neon.race.state.cars[0].speed), { timeout: 10_000 }).toBeGreaterThan(35);
+  await page.evaluate(() => {
+    const samples: { count: number; yaw: number; steer: number }[] = [];
+    const capture = { samples, stop: false };
+    window.__neon.tailCapture = capture;
+    const clamp = (value: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, value));
+    const tick = (): void => {
+      const scene = window.__neon.scene;
+      const car = window.__neon.race.state.cars[0];
+      // Follow the player's projected ground point. A fixed crop would confuse
+      // ordinary lateral motion with a light disappearing from the world canvas.
+      const track = scene.track;
+      const n = track.segments.length;
+      const carSegment = ((Math.floor(car.z / 5) % n) + n) % n;
+      const renderer = scene.worldRenderer;
+      const segment = renderer.segs[(carSegment - renderer.segs[0].index + n) % n];
+      const segmentT = car.z / 5 - Math.floor(car.z / 5);
+      const scale = (scene.cam.depth * 360) / (car.z - scene.cam.z);
+      const road = track.segments[carSegment];
+      const px = 640 + scale * (segment.o1 + (segment.o2 - segment.o1) * segmentT + car.x);
+      const py = 324 - scale * (road.y1 + (road.y2 - road.y1) * segmentT - scene.cam.y);
+      const world = scene.texture.getSourceImage() as HTMLCanvasElement;
+      const x = clamp(Math.round(px - 160), 0, world.width - 1);
+      const y = clamp(Math.round(py - 20), 0, world.height - 1);
+      const right = clamp(Math.round(px + 160), x + 1, world.width);
+      const bottom = clamp(Math.round(py + 100), y + 1, world.height);
+      const { data } = world.getContext('2d')!.getImageData(x, y, right - x, bottom - y);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        // Red tail-light cores after world-canvas resampling. This excludes the
+        // cyan player paint and the dark road beneath the car.
+        if (data[i] >= 180 && data[i + 1] >= 40 && data[i + 1] <= 140 && data[i + 2] >= 100 && data[i + 2] <= 210 && data[i] > data[i + 1] + 100) count++;
+      }
+      const yaw = car.drift.angle + clamp(Math.atan2(car.vx, Math.max(car.speed, 10)) * 1.2, -0.2, 0.2);
+      samples.push({ count, yaw, steer: car.steer });
+      if (!capture.stop) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const drive = async (key: 'ArrowLeft' | 'ArrowRight' | null, ms: number): Promise<void> => {
+    if (key) await page.keyboard.down(key);
+    await page.waitForTimeout(ms);
+    if (key) await page.keyboard.up(key);
+  };
+  await drive('ArrowRight', 650);
+  await drive(null, 220);
+  await drive('ArrowLeft', 1050);
+  await drive(null, 220);
+  await drive('ArrowRight', 1050);
+  await drive(null, 220);
+  await drive('ArrowLeft', 650);
+  await drive(null, 400);
+  await page.keyboard.up('ArrowUp');
+  const samples: { count: number; yaw: number; steer: number }[] = await page.evaluate(() => {
+    window.__neon.tailCapture.stop = true;
+    return window.__neon.tailCapture.samples;
+  });
+  expect(samples.length).toBeGreaterThan(60);
+  expect(samples.some((s) => s.yaw > 0.15)).toBe(true);
+  expect(samples.some((s) => s.yaw < -0.15)).toBe(true);
+  const minCount = Math.min(...samples.map((s) => s.count));
+  const maxDrop = Math.max(0, ...samples.slice(1).map((s, i) => samples[i].count - s.count));
+  // Every cached yaw sprite contains both lights, so a zero/near-zero world
+  // count isolates dynamic world clipping rather than sprite painter ordering.
+  // Bloom is disabled because Phaser applies it after this Canvas2D world pass.
+  expect(minCount, `minimum tail-light pixels over ${samples.length} driven frames`).toBeGreaterThan(300);
+  expect(maxDrop, 'largest single-frame tail-light pixel drop').toBeLessThan(500);
+});
